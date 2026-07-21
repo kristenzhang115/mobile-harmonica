@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#000000" />
+    <title>Vibe Harmonica</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+
+      * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+      }
+
+      body {
+        position: relative;
+        display: block;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-user-drag: none;
+        overscroll-behavior: none;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: url("./harmonica.png") center/cover no-repeat;
+        background-color: #000;
+        background-size: cover;
+        background-position: center;
+      }
+
+      #app,
+      #desktopMessage,
+      #startOverlay {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+
+      #desktopMessage {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: rgba(0, 0, 0, 0.92);
+        color: #f5f5f5;
+        text-align: center;
+        z-index: 20;
+      }
+
+      #desktopMessage strong {
+        display: block;
+        font-size: 1.15rem;
+        font-weight: 500;
+        letter-spacing: 0.02em;
+      }
+
+      #startOverlay {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 10;
+        background: rgba(0, 0, 0, 0.45);
+      }
+
+      #startButton {
+        border: none;
+        background: rgba(255, 255, 255, 0.9);
+        color: #111;
+        padding: 14px 24px;
+        border-radius: 999px;
+        font-size: 1rem;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+
+      /* 右上角吹吸切换按钮的样式修改 */
+      #modeToggle {
+        display: none;
+        position: absolute;
+        top: 30px;
+        right: 20px;
+        z-index: 50;
+        padding: 12px 24px;
+        border-radius: 12px;
+        background: #444444; /* 深灰色 (Blow) */
+        color: #ffffff;
+        font-weight: 700;
+        font-size: 1.1rem;
+        border: 2px solid rgba(255, 255, 255, 0.3);
+        box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+        transition: all 0.15s ease;
+      }
+      
+      /* 吸气状态时的颜色修改 */
+      #modeToggle.draw-mode {
+        background: #aaaaaa; /* 浅灰色 (Draw) */
+        color: #111111;      /* 字体改为深色以便在浅灰背景上看清 */
+      }
+
+      body.blocked #desktopMessage {
+        display: flex;
+      }
+
+      body.blocked #app,
+      body.blocked #startOverlay {
+        display: none;
+      }
+
+      body.started #startOverlay {
+        display: none;
+      }
+      
+      body.started #modeToggle {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="desktopMessage">
+      <strong>Please open this on a mobile device.</strong>
+    </div>
+
+    <div id="startOverlay">
+      <button id="startButton" type="button">Start</button>
+    </div>
+
+    <div id="app">
+      <!-- 按钮文字改为英文 -->
+      <button id="modeToggle" type="button">Blow</button>
+    </div>
+
+    <script src="./Tone.js"></script>
+    <script>
+      (() => {
+        const holes = [
+          { blow: { name: "C4", file: "C4.mp3" }, draw: { name: "D4", file: "D4.mp3" } },
+          { blow: { name: "E4", file: "E4.mp3" }, draw: { name: "G4", file: "G4.mp3" } },
+          { blow: { name: "G4", file: "G4.mp3" }, draw: { name: "B4", file: "B4.mp3" } },
+          { blow: { name: "C5", file: "C5.mp3" }, draw: { name: "D5", file: "D5.mp3" } },
+          { blow: { name: "E5", file: "E5.mp3" }, draw: { name: "F5", file: "F5.mp3" } },
+          { blow: { name: "G5", file: "G5.mp3" }, draw: { name: "A5", file: "A5.mp3" } },
+          { blow: { name: "C6", file: "C6.mp3" }, draw: { name: "B5", file: "B5.mp3" } },
+          { blow: { name: "E6", file: "E6.mp3" }, draw: { name: "D6", file: "D6.mp3" } },
+          { blow: { name: "G6", file: "G6.mp3" }, draw: { name: "F6", file: "F6.mp3" } },
+          { blow: { name: "C7", file: "C7.mp3" }, draw: { name: "A6", file: "A6.mp3" } }
+        ];
+
+        let sampler;
+        let activeHoleIndex = -1;
+        let activeNoteName = null;
+        let pointerActive = false;
+        let audioReady = false;
+        let touchActive = false;
+        let isDrawMode = false; // false = Blow, true = Draw
+
+        const modeToggleBtn = document.getElementById("modeToggle");
+
+        function isMobileDevice() {
+          const ua = navigator.userAgent || "";
+          return /android/i.test(ua) || /(iphone|ipad|ipod)/i.test(ua) || /mobile/i.test(ua);
+        }
+
+        // 修改 1：将屏幕等分为14份，音孔分布在第3份到第12份
+        function getHoleIndexFromX(x) {
+          const width = window.innerWidth || document.documentElement.clientWidth || 1;
+          const ratio = x / width;
+          
+          // 算出当前在第几份 (0 到 13)
+          const partIndex = Math.floor(ratio * 14);
+          
+          // 第3份的 index 是 2。所以要把 partIndex 减去 2，来对应 0-9 的孔位
+          const holeIndex = partIndex - 2;
+          
+          // 如果不在 0-9 的有效音孔范围内（即在左右边缘的留白区），返回 -1
+          if (holeIndex < 0 || holeIndex > 9) {
+            return -1;
+          }
+          
+          return holeIndex;
+        }
+
+        async function initializeAudio() {
+          if (audioReady) return;
+
+          const limiter = new Tone.Limiter(-1).toDestination();
+
+          const audioUrls = {};
+          holes.forEach(hole => {
+            audioUrls[hole.blow.name] = hole.blow.file;
+            audioUrls[hole.draw.name] = hole.draw.file;
+          });
+
+          sampler = new Tone.Sampler({
+            urls: audioUrls,
+            baseUrl: "./sounds/",
+            attack: 0.05,
+            release: 0.5,
+            loop: true
+          }).connect(limiter);
+
+          await Tone.loaded();
+          audioReady = true;
+          document.body.classList.add("started");
+        }
+
+        function triggerHole(index) {
+          if (!audioReady || index < 0 || index >= holes.length) return;
+
+          const targetNoteName = isDrawMode ? holes[index].draw.name : holes[index].blow.name;
+
+          if (activeNoteName === targetNoteName) return;
+
+          if (activeNoteName !== null) {
+            sampler.triggerRelease(activeNoteName);
+          }
+
+          activeHoleIndex = index;
+          activeNoteName = targetNoteName;
+          sampler.triggerAttack(activeNoteName);
+        }
+
+        function releaseCurrentNote() {
+          if (activeNoteName !== null && sampler) {
+            sampler.triggerRelease(activeNoteName);
+          }
+          activeHoleIndex = -1;
+          activeNoteName = null;
+        }
+
+        // 修改 2：处理滑出音孔区域的情况
+        function handlePoint(clientX) {
+          if (!pointerActive || !audioReady) return;
+          const index = getHoleIndexFromX(clientX);
+          
+          if (index === -1) {
+            // 如果手指滑到了屏幕左右两侧没有孔的边缘，释放声音
+            releaseCurrentNote();
+          } else {
+            // 在孔的范围内，触发声音
+            triggerHole(index);
+          }
+        }
+
+        function beginPoint(event) {
+          if (event.target === modeToggleBtn) return; 
+
+          pointerActive = true;
+          touchActive = true;
+          event.preventDefault();
+          
+          let clientX;
+          if (event.touches && event.touches.length > 0) {
+            clientX = event.touches[0].clientX;
+          } else {
+            clientX = event.clientX;
+          }
+          
+          handlePoint(clientX);
+        }
+
+        function endPoint(event) {
+          if (event.target === modeToggleBtn) return;
+          pointerActive = false;
+          touchActive = false;
+          releaseCurrentNote();
+        }
+
+        // 修改 3：切换按钮文字只用英文
+        function toggleMode(event) {
+          event.preventDefault(); 
+          isDrawMode = !isDrawMode; 
+
+          if (isDrawMode) {
+            modeToggleBtn.classList.add("draw-mode");
+            modeToggleBtn.innerText = "Draw";
+          } else {
+            modeToggleBtn.classList.remove("draw-mode");
+            modeToggleBtn.innerText = "Blow";
+          }
+
+          if (pointerActive && activeHoleIndex !== -1) {
+             triggerHole(activeHoleIndex);
+          }
+        }
+
+        function enableApp() {
+          window.addEventListener("touchstart", beginPoint, { passive: false });
+          window.addEventListener("touchmove", (event) => {
+            if (!touchActive) return;
+            event.preventDefault();
+            const touch = event.touches[0];
+            if (touch) {
+              handlePoint(touch.clientX);
+            }
+          }, { passive: false });
+          window.addEventListener("touchend", endPoint, { passive: false });
+          window.addEventListener("touchcancel", endPoint, { passive: false });
+          window.addEventListener("blur", endPoint);
+
+          modeToggleBtn.addEventListener("touchstart", toggleMode, { passive: false });
+          modeToggleBtn.addEventListener("mousedown", toggleMode);
+        }
+
+        function blockApp() {
+          document.body.classList.add("blocked");
+        }
+
+        const startButton = document.getElementById("startButton");
+        
+        startButton.addEventListener("click", async () => {
+          await Tone.start();
+          startButton.innerText = "Loading...";
+          await initializeAudio();
+          enableApp();
+        });
+
+        if (!isMobileDevice()) {
+          blockApp();
+        }
+      })();
+    </script>
+  </body>
+</html>
